@@ -1,0 +1,33 @@
+# Web framework
+fastapi>=0.115.0
+uvicorn[standard]>=0.34.0
+python-multipart>=0.0.18
+
+# Database
+sqlalchemy[asyncio]>=2.0.36
+asyncpg>=0.30.0
+alembic>=1.14.0
+redis>=5.2.0
+
+# Validation
+pydantic>=2.10.0
+pydantic-settings>=2.7.0
+
+# LLM
+litellm>=1.55.0
+openai>=1.60.0
+google-genai>=1.0.0
+anthropic>=0.42.0
+
+# Agent orchestration
+langgraph>=0.2.60
+langchain-core>=0.3.30
+
+# Document processing
+docling>=2.15.0
+
+# Utilities
+python-dotenv>=1.0.1
+httpx>=0.28.0
+aiofiles>=24.1.0
+cryptography>=44.0.0
