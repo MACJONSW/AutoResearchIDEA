@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "llm-chat": {
+      "command": "python3",
+      "args": ["mcp-servers/llm-chat/server.py"],
+      "env": {
+        "LLM_API_KEY": "${DASHSCOPE_API_KEY}",
+        "LLM_BASE_URL": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+        "LLM_MODEL": "qwen3.5-plus",
+        "LLM_SERVER_NAME": "llm-chat"
+      }
+    }
+  }
+}

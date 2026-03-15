@@ -61,6 +61,16 @@ async def parse_paper(paper_id: str, db: AsyncSession = Depends(get_db)):
             authors=parsed.get("authors"),
             abstract=parsed.get("abstract"),
         )
+
+        # Generate embedding for the parsed paper (best-effort)
+        try:
+            from app.services.embedding_service import embedding_service
+            content = parsed.get("full_text", "")
+            await embedding_service.embed_paper(db, paper_id, paper.title, content)
+            await db.commit()
+        except Exception:
+            pass  # Non-fatal — embedding can be generated later
+
         return paper
     except Exception as e:
         paper.status = PaperStatus.failed

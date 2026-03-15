@@ -3,7 +3,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.idea import IdeaStatus
-from app.schemas.idea import IdeaDetailResponse, IdeaListResponse, IdeaResponse, IdeaStatusUpdate
+from app.schemas.idea import IdeaDetailResponse, IdeaListResponse, IdeaResponse, IdeaStatusUpdate, NoveltyResultResponse
 from app.services.idea_service import idea_service
 
 router = APIRouter()
@@ -30,11 +30,16 @@ async def get_idea(idea_id: str, db: AsyncSession = Depends(get_db)):
         novelty_analysis=idea.novelty_analysis,
         feasibility_score=idea.feasibility_score,
         evidence_refs=idea.evidence_refs,
+        risk_level=idea.risk_level,
+        contribution_type=idea.contribution_type,
+        novelty_score=idea.novelty_score,
+        reviewer_objection=idea.reviewer_objection,
         status=idea.status.value if hasattr(idea.status, "value") else idea.status,
         created_at=idea.created_at,
         updated_at=idea.updated_at,
         critic_results=detail["critic_results"],
         experiment_plans=detail["experiment_plans"],
+        novelty_results=detail["novelty_results"],
     )
 
 

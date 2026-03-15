@@ -1,6 +1,6 @@
 import enum
 
-from sqlalchemy import Enum, Float, ForeignKey, String, Text
+from sqlalchemy import Enum, Float, Integer, ForeignKey, String, Text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,6 +33,11 @@ class Idea(UUIDMixin, TimestampMixin, Base):
     status: Mapped[IdeaStatus] = mapped_column(
         Enum(IdeaStatus), default=IdeaStatus.draft, nullable=False
     )
+    risk_level: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    contribution_type: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    novelty_score: Mapped[float | None] = mapped_column(Float, nullable=True)
+    reviewer_objection: Mapped[str | None] = mapped_column(Text, nullable=True)
+    judge_rank: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     project = relationship("Project", back_populates="ideas")
     run = relationship("Run", back_populates="ideas")

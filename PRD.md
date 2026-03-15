@@ -1298,4 +1298,66 @@ V1.1 可强化个性化偏好学习与更强的 portfolio 重排；V1.2 可强�
 
 ---
 
-你这份 PRD 现在已经可以作为正式文档底稿使用。下一步最合适的是把它转成可交付文件格式，我建议直接做成 **Markdown PRD** 或 **Word PRD**。
+## D. 当前实现状态（2026-03-15 更新）
+
+### D.1 已完成模块
+
+| 模块 | 状态 | 说明 |
+|------|------|------|
+| 项目工作台 | ✅ 已完成 | 项目 CRUD、论文上传、解析 |
+| 论文解析系统 | ✅ 已完成 | PyMuPDF 全文解析 + 自动生成向量嵌入 |
+| 结构化研究对象 | ✅ 已完成 | Paper/Mechanism/Evidence/Gap/Critic/Experiment/Novelty Card |
+| LLM Gateway | ✅ 已完成 | LiteLLM Router + DashScope 双模型 |
+| 双模型对抗 | ✅ 已完成 | qwen3.5-plus（创作 11 Agent）+ qwen3.5-flash（评审 5 Agent），可切换任意 OpenAI 兼容模型 |
+| Agent 绑定 | ✅ 已完成 | 16 个 Agent × 独立模型绑定 + cross-model fallback |
+| 多工作流支持 | ✅ 已完成 | 3 种工作流: Fast Scan (9 节点) / Gap Mining (17 节点, 含并行+修订循环) / Idea Review (6 节点) |
+| 19 个 Agent 节点 | ✅ 已完成 | memory_retriever, landscape_surveyor, method_reader, evidence_reader, limitation_reader, evaluation_reader, gap_synthesizer, idea_generator, conservative_generator, novel_generator, critic, novelty_critic, feasibility_critic, judge, revision_agent, novelty_checker, experiment_planner 等 |
+| 并行执行 | ✅ 已完成 | LangGraph fan-out/fan-in: 3 reader 并行、2 generator 并行、2 critic 并行 |
+| arXiv 搜索 | ✅ 已完成 | 异步 arXiv API 搜索 + 下载 |
+| WebSocket 进度推送 | ✅ 已完成 | 按工作流动态展示节点进度 |
+| IDEA 工作台 | ✅ 已完成 | 列表 + 详情（novelty/risk/contribution/reviewer_objection/judge_rank 展示）|
+| Memory 系统 | ✅ 已完成 | 跨 Run 知识积累: idea/dead_end/critic/preference 4 种记忆类型, 自动写入+手动创建, Memory Retriever 自动注入 |
+| 向量语义检索 | ✅ 已完成 | pgvector + HNSW 索引 + DashScope text-embedding-v3 (1024 维), 论文/Idea/记忆三表嵌入, 语义搜索 API |
+| 语义搜索 API | ✅ 已完成 | `POST /api/search/semantic` 跨论文/Idea/记忆全局语义搜索 |
+| Claude Code Skills | ✅ 已完成 | 18 个 Skills（模型可配置，通过 settings.json 切换）|
+| llm-chat MCP | ✅ 已完成 | 通用 OpenAI 兼容 MCP 服务器 |
+
+### D.2 待开发模块
+
+| 模块 | 状态 | 优先级 |
+|------|------|--------|
+| Proposal 导出 | 📋 计划中 | P1 |
+| Gap 图谱可视化 | 📋 计划中 | P2 |
+| 模型配置页面（前端） | 📋 计划中 | P2 |
+| Workflow Router 自动选路 | 📋 计划中 | P2 |
+| 更多工作流 (Method Composition, Benchmark 等) | 📋 计划中 | P3 |
+| 多用户支持 | 📋 计划中 | P3 |
+
+### D.3 技术栈实际落地
+
+| 设计层 | PRD 规划 | 实际采用 |
+|--------|----------|----------|
+| 前端 | Next.js + Tailwind + shadcn/ui | Next.js 16 + Tailwind + shadcn/ui ✅ |
+| 后端 | FastAPI + LangGraph + Temporal | FastAPI + LangGraph（Temporal 暂未引入）|
+| LLM | 多提供商 LiteLLM | LiteLLM + DashScope（qwen3.5-plus / qwen3.5-flash）✅ |
+| Embedding | — | DashScope text-embedding-v3 (1024 维) + pgvector ✅ |
+| 数据层 | PostgreSQL + Qdrant + Neo4j + Redis | PostgreSQL + pgvector + Redis（Qdrant / Neo4j 暂未引入）|
+| 文档处理 | Docling + Unstructured | PyMuPDF（轻量方案）|
+| 记忆系统 | 项目级长期记忆 | 4 种记忆类型 + 语义向量检索 ✅ |
+| Claude Code | — | 18 Skills + llm-chat MCP（可切换任意 LLM 提供商）|
+
+### D.4 数据库概览
+
+**20 张业务表** + alembic_version，5 次迁移：
+
+| 表名 | 说明 |
+|------|------|
+| projects | 项目 |
+| papers | 论文 |
+| runs, run_steps | 运行记录 + 步骤 |
+| ideas | IDEA（含 risk_level, contribution_type, novelty_score, judge_rank） |
+| memories | 跨 Run 记忆 |
+| paper_cards, mechanism_cards, evidence_cards, gap_cards | 结构化卡片 |
+| critic_results, experiment_plans, novelty_results | 评审/实验/新颖性结果 |
+| llm_providers, llm_endpoints, agent_model_bindings, llm_call_logs | LLM 配置 |
+| paper_embeddings, idea_embeddings, memory_embeddings | 向量嵌入（pgvector, HNSW 索引） |

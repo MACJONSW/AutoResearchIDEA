@@ -48,13 +48,15 @@ class LLMClient:
 
         endpoint_chain = self._binding_manager.resolve_endpoint_chain(binding)
 
-        return await self._router.completion_with_fallback(
+        response = await self._router.completion_with_fallback(
             endpoint_ids=endpoint_chain,
             messages=messages,
             temperature=kwargs.pop("temperature", binding.temperature),
             max_tokens=kwargs.pop("max_tokens", binding.max_tokens),
             **kwargs,
         )
+        logger.info("Agent '%s' used model: %s (%s)", agent_name, response.model, response.provider)
+        return response
 
     async def generate_structured(
         self,

@@ -1,6 +1,6 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from app.api import projects, papers, ideas, runs, llm_config, ws
+from app.api import projects, papers, ideas, runs, llm_config, ws, memories, search
 
 app = FastAPI(
     title="Research IDEA Engine",
@@ -22,6 +22,8 @@ app.include_router(ideas.router, prefix="/api", tags=["ideas"])
 app.include_router(runs.router, prefix="/api", tags=["runs"])
 app.include_router(llm_config.router, prefix="/api/config", tags=["llm-config"])
 app.include_router(ws.router, prefix="/api", tags=["websocket"])
+app.include_router(memories.router, prefix="/api", tags=["memories"])
+app.include_router(search.router, prefix="/api", tags=["search"])
 
 
 @app.get("/api/health")

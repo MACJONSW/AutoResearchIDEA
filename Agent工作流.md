@@ -1109,6 +1109,304 @@ Proposal Writer (optional)
 3. **是否有 critic/veto/revision 闭环**
 4. **是否有统一记忆和统一状态层**
 
-如果这套工作流体系做好了，你的平台才不是“多个模型轮流说话”，而是真正能稳定地产出大量**可执行科研 IDEA**的系统。
+如果这套工作流体系做好了，你的平台才不是”多个模型轮流说话”，而是真正能稳定地产出大量**可执行科研 IDEA**的系统。
 
+---
 
+# 12. 当前实现状态
+
+> 以下内容描述截至 2026-03 的系统实际实现情况，作为上述理论设计的落地参照。
+
+---
+
+## 12.1 已实现的 LangGraph 工作流
+
+当前实现了一条**8 节点 LangGraph 工作流**，对应上述 **Workflow B (Gap Mining)** 的核心路径：
+
+```
+START
+  ↓
+landscape_surveyor   ← arXiv API 搜索 + 领域全景扫描
+  ↓
+method_reader        ← 解析论文方法，生成 MechanismCard
+  ↓
+evidence_reader      ← 解析实验证据，生成 EvidenceCard
+  ↓
+gap_synthesizer      ← 综合 gap，生成 GapCard
+  ↓
+idea_generator       ← 基于 gap 生成候选 IDEA（多条）
+  ↓
+critic               ← 逐条评审：pass / revise / reject
+  ↓                     ↘ (revise 且无 pass) → idea_generator 重新生成
+  ↓                     ↗ (max_iterations 到达 或 有 pass)
+novelty_checker      ← arXiv + 语义检索验证新颖性
+  ↓
+experiment_planner   ← 为通过的 IDEA 生成最小实验计划
+  ↓
+END
+```
+
+### 条件分支
+
+`critic` 之后有条件边：
+- 若所有 IDEA 被判 `revise` 且无 `pass`：回到 `idea_generator` 重新生成（最多 `max_iterations` 轮）
+- 否则：进入 `novelty_checker`
+
+### 对应代码
+
+| 组件 | 文件 |
+|------|------|
+| 工作流图定义 | `backend/app/agents/graph.py` |
+| 状态对象 | `backend/app/agents/state.py` → `IdeaGenerationState` |
+| landscape_surveyor | `backend/app/agents/nodes/landscape_surveyor.py` |
+| method_reader | `backend/app/agents/nodes/method_reader.py` |
+| evidence_reader | `backend/app/agents/nodes/evidence_reader.py` |
+| gap_synthesizer | `backend/app/agents/nodes/gap_synthesizer.py` |
+| idea_generator | `backend/app/agents/nodes/idea_generator.py` |
+| critic | `backend/app/agents/nodes/critic.py` |
+| novelty_checker | `backend/app/agents/nodes/novelty_checker.py` |
+| experiment_planner | `backend/app/agents/nodes/experiment_planner.py` |
+| arXiv 工具 | `backend/app/tools/arxiv.py` |
+| 工作流执行 + 持久化 | `backend/app/services/idea_service.py` |
+
+---
+
+## 12.2 双模型对抗（Dual-Model Adversarial）
+
+通过 `AgentModelBinding` 数据库表实现模型路由，**Agent 节点代码无需感知模型差异**。
+
+### 模型分工
+
+| 角色 | 模型 | Agent 节点 |
+|------|------|-----------|
+| **Model A（创作）** | qwen3.5-plus | landscape_surveyor, method_reader, evidence_reader, gap_synthesizer, idea_generator, experiment_planner |
+| **Model B（评审）** | qwen3.5-flash | critic, novelty_checker |
+
+### 工作原理
+
+```
+Agent 节点 → llm_client.generate(agent_name=”critic”)
+               ↓
+         BindingManager 查 AgentModelBinding 表
+               ↓
+         primary_endpoint_id → LLMEndpoint(qwen3.5-flash)
+               ↓
+         LiteLLM Router → DashScope API
+```
+
+- 每个 Binding 有 `secondary_endpoint_ids` 作为 fallback
+- 切换模型只需修改数据库记录，不改代码
+- 初始化脚本：`cd backend && python -m scripts.seed_dual_model`
+
+### 设计目的
+
+- **避免确认偏差**：生成和评审使用不同模型，防止”自己审自己”
+- **成本优化**：flash 模型更快更便宜，适合大量评审任务
+- **可扩展**：未来可引入更多模型（如 deepseek-r1 做深度推理）
+
+---
+
+## 12.3 统一状态对象（IdeaGenerationState）
+
+对应第 4 章设计，当前实现的状态对象包含 20 个字段：
+
+```python
+class IdeaGenerationState(TypedDict):
+    project_id: str
+    run_id: str
+    paper_ids: list[str]
+    parsed_papers: list[dict]
+    landscape_map: LandscapeMap                          # arXiv 全景扫描结果
+    retrieved_memories: list[dict]                        # 跨 Run 记忆召回
+    methods: Annotated[list[MethodInfo], add]             # MechanismCard 集合（可累加）
+    evidence: Annotated[list[EvidenceInfo], add]          # EvidenceCard 集合（可累加）
+    limitations: Annotated[list[LimitationInfo], add]     # Limitation 集合（可累加）
+    evaluations: Annotated[list[EvaluationInfo], add]     # Evaluation 集合（可累加）
+    gaps: Annotated[list[GapInfo], add]                   # GapCard 集合（可累加）
+    raw_ideas: list[RawIdea]                              # 每轮替换
+    conservative_ideas: list[RawIdea]                     # Conservative Generator 输出
+    novel_ideas: list[RawIdea]                            # Novel Generator 输出
+    critiqued_ideas: list[CritiquedIdea]                  # 每轮替换
+    judge_verdicts: list[JudgeVerdict]                    # Judge 排名结果
+    revised_ideas: list[RawIdea]                          # Revision Agent 输出
+    novelty_results: Annotated[list[NoveltyResult], add]  # 可累加
+    experiment_plans: Annotated[list[ExperimentPlan], add] # 可累加
+    iteration_count: int
+    max_iterations: int
+    current_step: str
+    errors: Annotated[list[str], add]                     # 可累加
+```
+
+### 结构化中间对象
+
+| 对象 | 对应设计概念 | 字段 |
+|------|------------|------|
+| `MethodInfo` | MechanismCard | paper_id, method_name, key_steps, assumptions, limitations |
+| `EvidenceInfo` | EvidenceCard | paper_id, evidence_type, strength, limitations |
+| `LimitationInfo` | — | paper_id, limitation, context, severity |
+| `EvaluationInfo` | — | paper_id, datasets, metrics, baselines, main_results |
+| `GapInfo` | GapCard | gap_id, description, gap_type, importance, related_methods |
+| `RawIdea` | IdeaCard | idea_id, title, problem_statement, proposed_method, contribution_type, risk_level, estimated_effort |
+| `CritiquedIdea` | CriticResult | 继承 RawIdea + feasibility_score, verdict, reviewer_objection |
+| `JudgeVerdict` | — | idea_id, rank, final_verdict, aggregated_score, reasoning, critic_summaries |
+| `NoveltyResult` | — | novelty_score, closest_work, differentiation, recommendation, positioning |
+| `ExperimentPlan` | ExperimentPlan | datasets, baselines, metrics, steps, expected_outcomes |
+| `LandscapeMap` | — | sub_directions, gaps_identified, open_problems, arxiv_papers |
+
+---
+
+## 12.4 Claude Code Skills 层
+
+除 LangGraph 后端工作流外，项目还集成了 **18 个 Claude Code Skills**，覆盖研究全生命周期。这些 Skills 在 Claude Code 终端中通过 `/skill-name` 调用，是对后端 Agent 工作流的**补充和延伸**。
+
+### Skills vs 后端 Agent 工作流
+
+| 维度 | 后端 Agent 工作流 | Claude Code Skills |
+|------|------------------|-------------------|
+| 运行环境 | FastAPI 服务端 | Claude Code 终端 |
+| 触发方式 | API 调用 (`POST /api/projects/{id}/runs`) | 命令行 `/skill-name` |
+| 模型 | qwen3.5-plus / qwen3.5-flash (LiteLLM) | Claude Code 主模型 + REVIEWER_MODEL (llm-chat MCP) |
+| 状态管理 | IdeaGenerationState (LangGraph) | 基于文件系统 |
+| 适用场景 | 标准化 IDEA 生成流水线 | 研究评审、论文写作、实验管理等拓展任务 |
+
+### Skills 分类
+
+| 类别 | 技能 | 命令 |
+|------|------|------|
+| **研究 IDEA** | 文献综述 / IDEA 生成 / Novelty 校验 / 外部评审 / IDEA 发现 / 全流程 | `/research-lit` `/idea-creator` `/novelty-check` `/research-review` `/idea-discovery` `/research-pipeline` |
+| **实验管理** | 部署实验 / 监控 / 结果分析 / 自动 review 循环 / arXiv 搜索 | `/run-experiment` `/monitor-experiment` `/analyze-results` `/auto-review-loop-llm` `/arxiv` |
+| **论文写作** | 大纲 / 图表 / 逐章生成 / 编译 / 端到端 / 自动优化 | `/paper-plan` `/paper-figure` `/paper-write` `/paper-compile` `/paper-writing` `/auto-paper-improvement-loop` |
+| **工具** | 飞书通知 | `/feishu-notify` |
+
+### 模型配置
+
+所有 Skills 的 `REVIEWER_MODEL` 统一由 `.claude/settings.json` 中的 `LLM_MODEL` 配置决定。**切换模型只需修改一处**：
+
+```json
+// .claude/settings.json
+{
+  “mcpServers”: {
+    “llm-chat”: {
+      “env”: {
+        “LLM_API_KEY”: “your-api-key”,
+        “LLM_BASE_URL”: “https://dashscope.aliyuncs.com/compatible-mode/v1”,
+        “LLM_MODEL”: “qwen3.5-plus”  ← 改这里即可（gpt-5.4 / codex / deepseek-r1 均可）
+      }
+    }
+  }
+}
+```
+
+---
+
+## 12.5 理论设计 → 实现映射
+
+| 理论设计 (§1-11) | 当前实现 | 状态 |
+|------------------|---------|------|
+| **元控制层** (§2.1) | 工作流注册表 + 前端选择器 | **部分实现** |
+| Task Interpreter | 前端项目创建 + 论文上传 | 简化实现 |
+| Workflow Planner / Router | `workflows/__init__.py` 注册表 + `GET /api/workflows` | **已实现** |
+| Budget Controller | `max_iterations` 参数 | 简化实现 |
+| Stop Controller | `_should_revise_or_proceed()` 条件边 | **已实现** |
+| **执行层** (§2.2) | 19 个 Agent 节点 | **已实现** |
+| Method Reader | `method_reader_node` | **已实现** |
+| Evidence Reader | `evidence_reader_node` | **已实现** |
+| Limitation Reader | `limitation_reader_node` (独立) | **已实现** |
+| Evaluation Reader | `evaluation_reader_node` (独立) | **已实现** |
+| Gap Synthesizer | `gap_synthesizer_node` | **已实现** |
+| Conservative Generator | `conservative_generator_node` (独立) | **已实现** |
+| Novel Generator | `novel_generator_node` (独立) | **已实现** |
+| Novelty Critic | `novelty_critic_node` (并行 critic) | **已实现** |
+| Feasibility Critic | `feasibility_critic_node` (并行 critic) | **已实现** |
+| General Critic | `critic_node` (含 feasibility + evidence + narrative) | **已实现** |
+| Judge / Ranker | `judge_node` (独立，汇总 critic 输出排名) | **已实现** |
+| Experiment Planner | `experiment_planner_node` | **已实现** |
+| Revision Agent | `revision_agent_node` (定向修订，非全量重生成) | **已实现** |
+| Landscape Surveyor | `landscape_surveyor_node` (arXiv API) | **已实现** |
+| Novelty Checker | `novelty_checker_node` (arXiv + 向量检索) | **已实现** |
+| Memory Retriever | `memory_retriever_node` (recency + 语义检索) | **已实现** |
+| **记忆层** (§2.3) | Memory 系统 + 向量语义检索 | **已实现** |
+| Project Memory | `memories` 表 + CRUD API + 向量嵌入 | **已实现** |
+| Dead-end Memory | 自动写入（rejected idea → dead_end 记忆） | **已实现** |
+| Preference Memory | 用户手动创建偏好记忆 | **已实现** |
+| Critic Memory | 自动写入（common_weaknesses 聚合） | **已实现** |
+| Idea Memory | 自动写入（passed idea → idea 记忆） | **已实现** |
+| **向量检索层** | pgvector + HNSW 索引 + DashScope Embedding | **已实现** |
+| 论文语义检索 | `paper_embeddings` 表 + 自动 embed on parse | **已实现** |
+| Idea 语义检索 | `idea_embeddings` 表 + 自动 embed on save | **已实现** |
+| 记忆语义检索 | `memory_embeddings` 表 + memory_retriever 语义召回 | **已实现** |
+| Idea 去重 | `find_duplicate_ideas()` 向量相似度检查 | **已实现** |
+| **Workflow A: Fast Scan** | 9 节点线性流水线 | **已实现** |
+| **Workflow B: Gap Mining** | 17 节点并行+修订循环流水线 | **已实现** |
+| **Workflow C: Method Composition** | — | 未实现 |
+| **Workflow D: Idea Review** | 6 节点并行 critic 流水线 | **已实现** |
+| **Workflow E: Novelty Exploration** | — | 未实现 |
+| **Workflow F: Benchmark** | — | 未实现 |
+| **Workflow G: Experiment Compression** | — | 未实现 |
+| **Workflow H: Proposal Expansion** | `/paper-writing` Skill | Skill 补充 |
+| **双模型对抗** | 16 bindings: qwen3.5-plus (11) + qwen3.5-flash (5) | **已实现** |
+| **Claude Code Skills** | 18 个 Skills | **已实现** |
+
+---
+
+## 12.6 三种工作流拓扑详解
+
+### Fast Scan (9 节点, ~4 分钟)
+
+最快的工作流，跳过 arXiv 搜索和 novelty 验证。
+
+```
+memory_retriever → method_reader → evidence_reader → gap_synthesizer
+→ conservative_generator → prepare_ideas → feasibility_critic
+→ judge → experiment_planner → END
+```
+
+### Gap Mining (17 节点, ~10 分钟)
+
+最全面的工作流，含并行执行和修订循环：
+
+```
+memory_retriever → landscape_surveyor
+→ [method_reader, limitation_reader, evaluation_reader]  (并行 fan-out)
+→ gap_synthesizer                                        (fan-in)
+→ [conservative_generator, novel_generator]              (并行 fan-out)
+→ merge_ideas                                            (fan-in)
+→ [novelty_critic, feasibility_critic]                   (并行 fan-out)
+→ judge                                                  (fan-in)
+→ [条件判断: revise → increment → revision_agent → inject_revised → 回到 novelty_critic]
+→ [条件判断: proceed → novelty_checker]
+→ experiment_planner → END
+```
+
+**并行执行**：LangGraph StateGraph 自动处理 fan-out/fan-in，3 个 reader、2 个 generator、2 个 critic 分别并行执行。
+
+### Idea Review (6 节点, ~2 分钟)
+
+用户提交已有 idea，系统进行多维度评审：
+
+```
+memory_retriever → inject_input_ideas
+→ [novelty_critic, feasibility_critic]  (并行 fan-out)
+→ judge                                 (fan-in)
+→ novelty_checker → END
+```
+
+---
+
+## 12.7 下一步路线图
+
+### 已完成
+
+- ~~Phase 6：记忆系统~~ ✅
+- ~~Phase 7：多工作流支持~~ ✅
+- ~~Phase 8：高级 Agent 角色~~ ✅
+- ~~Phase 9：向量检索 + 语义记忆~~ ✅
+
+### 未来方向
+
+- **Workflow Router 自动选路**：根据用户意图自动推荐工作流（当前需手动选择）
+- **更多工作流**：Method Composition、Novelty Exploration、Benchmark、Experiment Compression
+- **Proposal Writer Agent**：自动生成研究提案草稿
+- **Gap 图谱可视化**：Neo4j + 关系图展示 gap 发现
+- **多用户支持 + 权限管理**
+- **GPU 资源管理**：支持 Pilot 实验自动执行

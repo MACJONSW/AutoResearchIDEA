@@ -9,6 +9,7 @@ class RunCreate(BaseModel):
     paper_ids: list[str]
     workflow_type: str = "fast_scan"
     config: dict | None = None
+    input_ideas: list[dict] | None = None  # for idea_review workflow
 
 
 class RunResponse(BaseModel):

@@ -114,3 +114,19 @@ class ExperimentPlanModel(UUIDMixin, TimestampMixin, Base):
     timeline: Mapped[str | None] = mapped_column(String(200), nullable=True)
     fallback_plan: Mapped[str | None] = mapped_column(Text, nullable=True)
     compute_requirements: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class NoveltyResultModel(UUIDMixin, TimestampMixin, Base):
+    __tablename__ = "novelty_results"
+
+    idea_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("ideas.id", ondelete="CASCADE"), nullable=False
+    )
+    run_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("runs.id", ondelete="SET NULL"), nullable=True
+    )
+    novelty_score: Mapped[float] = mapped_column(Float, nullable=False)
+    closest_work: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    differentiation: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    recommendation: Mapped[str] = mapped_column(String(30), default="proceed_with_caution", nullable=False)
+    positioning: Mapped[str] = mapped_column(Text, default="", nullable=False)

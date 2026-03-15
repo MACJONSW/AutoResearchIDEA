@@ -37,5 +37,7 @@ from app.models.llm_config import LLMProvider, LLMEndpoint, AgentModelBinding, L
 from app.models.cards import (  # noqa: E402, F401
     PaperCardModel, MechanismCardModel, EvidenceCardModel,
     GapCardModel, CriticResultModel, ExperimentPlanModel,
+    NoveltyResultModel,
 )
 from app.models.memory import Memory  # noqa: E402, F401
+from app.models.embedding import PaperEmbedding, IdeaEmbedding, MemoryEmbedding  # noqa: E402, F401

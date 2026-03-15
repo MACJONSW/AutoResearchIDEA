@@ -68,6 +68,16 @@ class PaperService:
             paper.abstract = abstract
         await db.commit()
         await db.refresh(paper)
+
+        # Generate embedding for parsed paper (best-effort)
+        try:
+            from app.services.embedding_service import embedding_service
+            content = parsed_content.get("full_text", "")
+            await embedding_service.embed_paper(db, paper_id, paper.title, content)
+            await db.commit()
+        except Exception:
+            pass  # embedding is optional
+
         return paper
 
     async def delete(self, db: AsyncSession, paper_id: str) -> bool:
